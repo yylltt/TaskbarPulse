@@ -10,9 +10,10 @@ publish/
 # 编译好的根目录便携 EXE（通过 GitHub Releases 分发）
 /TaskbarPulse.exe
 
-# 本地运行生成的配置与历史流量数据
+# 本地运行生成的配置、历史流量数据与临时驱动
 settings.json
 settings.json.tmp
 traffic_history.json
 traffic_history.json.tmp
 .write_test
+*.sys
