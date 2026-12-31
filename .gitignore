@@ -1,0 +1,18 @@
+# .NET 构建输出
+bin/
+obj/
+publish/
+.vs/
+*.user
+*.suo
+*.pdb
+
+# 编译好的根目录便携 EXE（通过 GitHub Releases 分发）
+/TaskbarPulse.exe
+
+# 本地运行生成的配置与历史流量数据
+settings.json
+settings.json.tmp
+traffic_history.json
+traffic_history.json.tmp
+.write_test
