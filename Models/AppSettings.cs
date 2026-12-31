@@ -50,6 +50,7 @@ public class AppSettings
     public double FloatingLeft { get; set; } = -1;
     public double FloatingTop { get; set; } = -1;
     public int TaskbarOffsetX { get; set; } = 8;
+    public int SecondaryTaskbarOffsetX { get; set; } = 12;
     public bool HideOnFullscreen { get; set; } = true;
     public bool CompactLayout { get; set; } = false;
 

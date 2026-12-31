@@ -97,6 +97,7 @@ public class SettingsService
     {
         s.RefreshIntervalMs = Math.Clamp(s.RefreshIntervalMs, 500, 10000);
         s.FloatingOpacity = Math.Clamp(s.FloatingOpacity, 0.35, 1.0);
-        s.TaskbarOffsetX = Math.Clamp(s.TaskbarOffsetX, -200, 800);
+        s.TaskbarOffsetX = Math.Clamp(s.TaskbarOffsetX, -200, 2000);
+        s.SecondaryTaskbarOffsetX = Math.Clamp(s.SecondaryTaskbarOffsetX, -200, 2000);
     }
 }

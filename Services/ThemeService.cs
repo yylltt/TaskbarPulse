@@ -73,6 +73,9 @@ public class ThemeService
 
     public static void ApplyWindowChrome(Window window, bool isDark)
     {
+        // 透明无边框窗口（如任务栏/悬浮窗监控栏）绝不调用 DWM 圆角，否则 Win11 会强行绘制系统灰边框
+        if (window.WindowStyle == WindowStyle.None || window.AllowsTransparency) return;
+
         var hwnd = new WindowInteropHelper(window).Handle;
         if (hwnd == IntPtr.Zero) return;
 

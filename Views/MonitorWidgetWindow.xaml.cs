@@ -410,7 +410,9 @@ public partial class MonitorWidgetWindow : Window
         double w = ActualWidth > 0 ? ActualWidth : 280;
         double h = ActualHeight > 0 ? ActualHeight : 36;
 
-        double offsetX = tb.IsPrimary ? _app.SettingsService.Current.TaskbarOffsetX : 12;
+        double offsetX = tb.IsPrimary
+            ? _app.SettingsService.Current.TaskbarOffsetX
+            : _app.SettingsService.Current.SecondaryTaskbarOffsetX;
         double left = anchorRightDip - w - offsetX;
         double top = taskbarTopDip + (taskbarHeightDip - h) / 2.0;
 
@@ -481,11 +483,13 @@ public partial class MonitorWidgetWindow : Window
             s.FloatingTop = Top;
             _app.SettingsService.Save(s);
         }
-        else if ((Keyboard.Modifiers & ModifierKeys.Alt) == ModifierKeys.Alt && (_taskbarInfo?.IsPrimary ?? true))
+        else if ((Keyboard.Modifiers & ModifierKeys.Alt) == ModifierKeys.Alt)
         {
             _isDraggingTaskbarOffset = true;
             _dragStartScreenX = PointToScreen(e.GetPosition(this)).X;
-            _dragStartOffsetX = s.TaskbarOffsetX;
+            _dragStartOffsetX = (_taskbarInfo?.IsPrimary ?? true)
+                ? s.TaskbarOffsetX
+                : s.SecondaryTaskbarOffsetX;
             CaptureMouse();
             MouseMove += OnTaskbarDragMove;
             MouseLeftButtonUp += OnTaskbarDragUp;
@@ -500,7 +504,11 @@ public partial class MonitorWidgetWindow : Window
         double dxDip = (currentX - _dragStartScreenX) / (dpi.DpiScaleX > 0 ? dpi.DpiScaleX : 1.0);
 
         var s = _app.SettingsService.Current;
-        s.TaskbarOffsetX = Math.Clamp(_dragStartOffsetX - (int)Math.Round(dxDip), -200, 800);
+        int newOffset = Math.Clamp(_dragStartOffsetX - (int)Math.Round(dxDip), -200, 2000);
+        if (_taskbarInfo?.IsPrimary ?? true)
+            s.TaskbarOffsetX = newOffset;
+        else
+            s.SecondaryTaskbarOffsetX = newOffset;
         PositionOnTaskbar();
     }
 
