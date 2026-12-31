@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.IO;
 using System.Windows;
+using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Interop;
 using System.Windows.Media;
@@ -8,27 +9,38 @@ using System.Windows.Threading;
 using TaskbarPulse.Models;
 using TaskbarPulse.Services;
 using MediaColor = System.Windows.Media.Color;
+using MediaPoint = System.Windows.Point;
 
 namespace TaskbarPulse.Views;
 
 public partial class MonitorWidgetWindow : Window
 {
     private readonly App _app;
-    private readonly DispatcherTimer _sampleTimer;
+    private TaskbarInfo? _taskbarInfo;
     private readonly DispatcherTimer _positionTimer;
     private readonly DispatcherTimer _toastTimer;
+    private readonly ContextMenu _contextMenu;
+    private readonly MenuItem _menuSwitchMode;
+    private readonly MenuItem _menuLockPos;
+    private readonly MenuItem _menuRestartAdmin;
+
     private IntPtr _hwnd;
     private bool _isDraggingTaskbarOffset;
+    private bool _isDraggingFloating;
+    private bool _isMenuOpen;
     private double _dragStartScreenX;
     private int _dragStartOffsetX;
 
-    public MonitorWidgetWindow(App app)
+    public MonitorWidgetWindow(App app, TaskbarInfo? taskbarInfo)
     {
         InitializeComponent();
         _app = app;
+        _taskbarInfo = taskbarInfo;
 
-        _sampleTimer = new DispatcherTimer();
-        _sampleTimer.Tick += (_, _) => OnSampleTick();
+        _contextMenu = (ContextMenu)Resources["WidgetMenu"];
+        _menuSwitchMode = FindMenuItemByName(_contextMenu, "MenuSwitchMode");
+        _menuLockPos = FindMenuItemByName(_contextMenu, "MenuLockPos");
+        _menuRestartAdmin = FindMenuItemByName(_contextMenu, "MenuRestartAdmin");
 
         _positionTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(450) };
         _positionTimer.Tick += (_, _) => MaintainPositionAndZOrder();
@@ -48,32 +60,54 @@ public partial class MonitorWidgetWindow : Window
         };
 
         _app.SettingsService.SettingsChanged += ApplySettings;
-        _app.ThemeService.ThemeChanged += (_, _) => ApplyVisualStyle();
+        _app.ThemeService.ThemeChanged += OnThemeChanged;
+        _app.MetricsUpdated += OnMetricsUpdated;
     }
+
+    private static MenuItem FindMenuItemByName(ContextMenu menu, string name)
+    {
+        foreach (var item in menu.Items)
+        {
+            if (item is MenuItem mi && mi.Name == name)
+                return mi;
+        }
+        return new MenuItem();
+    }
+
+    public void CleanupAndClose()
+    {
+        _positionTimer.Stop();
+        _toastTimer.Stop();
+        _app.SettingsService.SettingsChanged -= ApplySettings;
+        _app.ThemeService.ThemeChanged -= OnThemeChanged;
+        _app.MetricsUpdated -= OnMetricsUpdated;
+        try { Close(); } catch { }
+    }
+
+    private void OnThemeChanged(bool _, bool __) => ApplyVisualStyle();
 
     private void OnLoaded(object sender, RoutedEventArgs e)
     {
         _hwnd = new WindowInteropHelper(this).Handle;
         TaskbarHelper.ConfigureAsOverlayToolWindow(_hwnd);
 
-        MenuRestartAdmin.Visibility = StartupService.IsAdministrator() ? Visibility.Collapsed : Visibility.Visible;
+        _menuRestartAdmin.Visibility = StartupService.IsAdministrator() ? Visibility.Collapsed : Visibility.Visible;
 
         ApplySettings(_app.SettingsService.Current);
-        OnSampleTick();
-
-        _sampleTimer.Start();
         _positionTimer.Start();
     }
 
     public void ApplySettings(AppSettings s)
     {
-        _sampleTimer.Interval = TimeSpan.FromMilliseconds(Math.Clamp(s.RefreshIntervalMs, 500, 10000));
+        bool showNet = s.ShowNetwork;
+        bool showCpuMem = s.ShowCpuUsage || s.ShowMemoryUsage;
+        bool showTemp = s.ShowCpuTemp || s.ShowCpuFreq || s.ShowGpuTemp || s.ShowGpuUsage;
+        bool showFps = s.ShowFps;
 
-        // 显隐控制
-        PanelNetwork.Visibility = s.ShowNetwork ? Visibility.Visible : Visibility.Collapsed;
+        PanelNetwork.Visibility = showNet ? Visibility.Visible : Visibility.Collapsed;
         RowCpuUsage.Visibility = s.ShowCpuUsage ? Visibility.Visible : Visibility.Collapsed;
         RowMemUsage.Visibility = s.ShowMemoryUsage ? Visibility.Visible : Visibility.Collapsed;
-        PanelCpuMem.Visibility = (s.ShowCpuUsage || s.ShowMemoryUsage) ? Visibility.Visible : Visibility.Collapsed;
+        PanelCpuMem.Visibility = showCpuMem ? Visibility.Visible : Visibility.Collapsed;
 
         RowCpuTemp.Visibility = (s.ShowCpuTemp || s.ShowCpuFreq) ? Visibility.Visible : Visibility.Collapsed;
         TxtCpuTemp.Visibility = s.ShowCpuTemp ? Visibility.Visible : Visibility.Collapsed;
@@ -83,27 +117,25 @@ public partial class MonitorWidgetWindow : Window
         TxtGpuTemp.Visibility = s.ShowGpuTemp ? Visibility.Visible : Visibility.Collapsed;
         TxtGpuUsage.Visibility = s.ShowGpuUsage ? Visibility.Visible : Visibility.Collapsed;
 
-        PanelTemp.Visibility = (RowCpuTemp.Visibility == Visibility.Visible || RowGpuTemp.Visibility == Visibility.Visible)
-            ? Visibility.Visible : Visibility.Collapsed;
+        PanelTemp.Visibility = showTemp ? Visibility.Visible : Visibility.Collapsed;
+        PanelFps.Visibility = showFps ? Visibility.Visible : Visibility.Collapsed;
 
-        PanelFps.Visibility = s.ShowFps ? Visibility.Visible : Visibility.Collapsed;
+        bool isTaskbar = s.DisplayMode == DisplayMode.Taskbar;
+        Div1.Visibility = (showNet && (showCpuMem || showTemp || showFps)) ? Visibility.Visible : Visibility.Collapsed;
+        Div2.Visibility = (showCpuMem && (showTemp || showFps)) ? Visibility.Visible : Visibility.Collapsed;
+        Div3.Visibility = (showTemp && showFps) ? Visibility.Visible : Visibility.Collapsed;
 
-        // 菜单同步
-        MenuSwitchMode.Header = s.DisplayMode == DisplayMode.Taskbar ? "切换到桌面悬浮窗" : "切换到任务栏模式";
-        MenuLockPos.Visibility = s.DisplayMode == DisplayMode.Floating ? Visibility.Visible : Visibility.Collapsed;
-        MenuLockPos.IsChecked = s.LockFloatingPosition;
+        _menuSwitchMode.Header = isTaskbar ? "切换到桌面悬浮窗" : "切换到任务栏模式";
+        _menuLockPos.Visibility = isTaskbar ? Visibility.Collapsed : Visibility.Visible;
+        _menuLockPos.IsChecked = s.LockFloatingPosition;
 
         ApplyVisualStyle();
         UpdateLayout();
 
-        if (s.DisplayMode == DisplayMode.Taskbar)
-        {
+        if (isTaskbar)
             PositionOnTaskbar();
-        }
         else
-        {
             RestoreFloatingPosition(s);
-        }
     }
 
     private void ApplyVisualStyle()
@@ -111,98 +143,173 @@ public partial class MonitorWidgetWindow : Window
         var s = _app.SettingsService.Current;
         if (s.DisplayMode == DisplayMode.Taskbar)
         {
+            // 任务栏模式：完全无边框、无背景胶囊、纯净融合在任务栏上
             Opacity = 1.0;
-            RootBorder.Background = new SolidColorBrush(MediaColor.FromArgb(1, 0, 0, 0)); // 保持鼠标命中测试
+            OuterGrid.Margin = new Thickness(0);
+            RootBorder.CornerRadius = new CornerRadius(0);
+            RootBorder.BorderThickness = new Thickness(0);
             RootBorder.BorderBrush = System.Windows.Media.Brushes.Transparent;
-            RootBorder.CornerRadius = new CornerRadius(4);
-            RootBorder.Padding = new Thickness(6, 2, 6, 2);
+            RootBorder.Background = new SolidColorBrush(MediaColor.FromArgb(1, 0, 0, 0));
+            GlassSheenLayer.Visibility = Visibility.Collapsed;
+            GlassTopHighlight.Visibility = Visibility.Collapsed;
+            ContentPanel.Margin = new Thickness(6, 2, 6, 2);
 
-            var fg = _app.ThemeService.IsTaskbarDark
-                ? new SolidColorBrush(MediaColor.FromRgb(0xF5, 0xF5, 0xF5))
-                : new SolidColorBrush(MediaColor.FromRgb(0x16, 0x16, 0x16));
-            Foreground = fg;
+            PanelFps.Background = System.Windows.Media.Brushes.Transparent;
+            PanelFps.BorderBrush = System.Windows.Media.Brushes.Transparent;
+            PanelFps.BorderThickness = new Thickness(0);
+            PanelFps.Padding = new Thickness(4, 0, 4, 0);
+
+            Foreground = _app.ThemeService.IsTaskbarDark
+                ? new SolidColorBrush(MediaColor.FromRgb(0xF5, 0xF5, 0xF7))
+                : new SolidColorBrush(MediaColor.FromRgb(0x18, 0x18, 0x1B));
         }
         else
         {
+            // 悬浮窗模式：Liquid Glass 液态玻璃胶囊风格
             Opacity = Math.Clamp(s.FloatingOpacity, 0.35, 1.0);
-            RootBorder.Background = (System.Windows.Media.Brush)FindResource("FloatingBgBrush");
-            RootBorder.BorderBrush = (System.Windows.Media.Brush)FindResource("BorderSubtleBrush");
-            RootBorder.CornerRadius = new CornerRadius(10);
-            RootBorder.Padding = new Thickness(12, 6, 12, 6);
+            OuterGrid.Margin = new Thickness(0);
+            RootBorder.CornerRadius = new CornerRadius(18);
+            RootBorder.BorderThickness = new Thickness(1.2);
+            GlassSheenLayer.Visibility = Visibility.Visible;
+            GlassTopHighlight.Visibility = Visibility.Visible;
+            ContentPanel.Margin = new Thickness(14, 8, 14, 8);
+
+            bool isDark = _app.ThemeService.IsDarkTheme;
+
+            // 液态玻璃通透渐变底色
+            var glassBg = new LinearGradientBrush
+            {
+                StartPoint = new MediaPoint(0, 0),
+                EndPoint = new MediaPoint(1, 1)
+            };
+            if (isDark)
+            {
+                glassBg.GradientStops.Add(new GradientStop(MediaColor.FromArgb(0xB8, 0x24, 0x28, 0x34), 0.0));
+                glassBg.GradientStops.Add(new GradientStop(MediaColor.FromArgb(0xC8, 0x15, 0x17, 0x1E), 0.55));
+                glassBg.GradientStops.Add(new GradientStop(MediaColor.FromArgb(0xBC, 0x1D, 0x22, 0x2E), 1.0));
+            }
+            else
+            {
+                glassBg.GradientStops.Add(new GradientStop(MediaColor.FromArgb(0xCC, 0xFF, 0xFF, 0xFF), 0.0));
+                glassBg.GradientStops.Add(new GradientStop(MediaColor.FromArgb(0xB8, 0xEC, 0xF2, 0xFA), 0.55));
+                glassBg.GradientStops.Add(new GradientStop(MediaColor.FromArgb(0xC8, 0xF8, 0xFA, 0xFF), 1.0));
+            }
+            RootBorder.Background = glassBg;
+
+            // 45° 液态玻璃折射高光边框（左上亮白折射 → 中间通透 → 右下柔和反光）
+            var glassBorder = new LinearGradientBrush
+            {
+                StartPoint = new MediaPoint(0, 0),
+                EndPoint = new MediaPoint(1, 1)
+            };
+            if (isDark)
+            {
+                glassBorder.GradientStops.Add(new GradientStop(MediaColor.FromArgb(0x78, 0xFF, 0xFF, 0xFF), 0.0));
+                glassBorder.GradientStops.Add(new GradientStop(MediaColor.FromArgb(0x18, 0xFF, 0xFF, 0xFF), 0.45));
+                glassBorder.GradientStops.Add(new GradientStop(MediaColor.FromArgb(0x42, 0x9E, 0xD8, 0xFF), 1.0));
+            }
+            else
+            {
+                glassBorder.GradientStops.Add(new GradientStop(MediaColor.FromArgb(0xDD, 0xFF, 0xFF, 0xFF), 0.0));
+                glassBorder.GradientStops.Add(new GradientStop(MediaColor.FromArgb(0x30, 0x00, 0x00, 0x00), 0.5));
+                glassBorder.GradientStops.Add(new GradientStop(MediaColor.FromArgb(0x88, 0xFF, 0xFF, 0xFF), 1.0));
+            }
+            RootBorder.BorderBrush = glassBorder;
+
+            PanelFps.BorderThickness = new Thickness(1);
+            PanelFps.Padding = new Thickness(10, 3, 10, 3);
+            PanelFps.BorderBrush = new SolidColorBrush(isDark
+                ? MediaColor.FromArgb(0x28, 0xFF, 0xFF, 0xFF)
+                : MediaColor.FromArgb(0x20, 0x00, 0x00, 0x00));
+
             Foreground = (System.Windows.Media.Brush)FindResource("TextPrimaryBrush");
         }
     }
 
-    private void OnSampleTick()
+    private void OnMetricsUpdated(AppSettings s, SystemMetrics m)
     {
-        var s = _app.SettingsService.Current;
-        var m = _app.HardwareService.Sample(s);
+        if (_isDraggingFloating) return;
 
-        // 累计历史流量
-        _app.TrafficHistoryService.AddTraffic(m.DeltaUploadBytes, m.DeltaDownloadBytes);
-
-        // 更新网速
+        // 1. 网速
         if (s.ShowNetwork)
         {
-            TxtUpload.Text = HardwareMonitorService.FormatSpeed(m.UploadBytesPerSec);
-            TxtDownload.Text = HardwareMonitorService.FormatSpeed(m.DownloadBytesPerSec);
+            var (upVal, upUnit) = SplitSpeed(m.UploadBytesPerSec);
+            var (dlVal, dlUnit) = SplitSpeed(m.DownloadBytesPerSec);
+            TxtUploadVal.Text = upVal;
+            TxtUploadUnit.Text = upUnit;
+            TxtDownloadVal.Text = dlVal;
+            TxtDownloadUnit.Text = dlUnit;
         }
 
-        // 更新 CPU / 内存
+        // 2. CPU / 内存占用 + 微型进度条
         if (s.ShowCpuUsage)
         {
             TxtCpuUsage.Text = $"{m.CpuUsagePercent:0}%";
-            TxtCpuUsage.Foreground = GetThresholdBrush(m.CpuUsagePercent, 75, 90);
+            TxtCpuUsage.Foreground = GetThresholdBrush(m.CpuUsagePercent, 75, 90, isBar: false);
+            BarCpuUsage.Width = Math.Clamp(m.CpuUsagePercent / 100.0 * 66.0, 2, 66);
+            BarCpuUsage.Background = GetThresholdBrush(m.CpuUsagePercent, 75, 90, isBar: true, defaultResource: "AccentBrush");
         }
         if (s.ShowMemoryUsage)
         {
             TxtMemUsage.Text = $"{m.MemoryUsagePercent:0}%";
-            TxtMemUsage.Foreground = GetThresholdBrush(m.MemoryUsagePercent, 80, 92);
+            TxtMemUsage.Foreground = GetThresholdBrush(m.MemoryUsagePercent, 80, 92, isBar: false);
+            BarMemUsage.Width = Math.Clamp(m.MemoryUsagePercent / 100.0 * 66.0, 2, 66);
+            BarMemUsage.Background = GetThresholdBrush(m.MemoryUsagePercent, 80, 92, isBar: true, defaultResource: "UploadBrush");
         }
 
-        // 更新 CPU 温度与频率
+        // 3. 硬件温度 / CPU 主频 / GPU 使用率
         if (s.ShowCpuTemp)
         {
-            TxtCpuTemp.Text = m.CpuTempCelsius.HasValue ? $"{m.CpuTempCelsius.Value:0}°C" : "--°C";
+            TxtCpuTemp.Text = m.CpuTempCelsius.HasValue ? $"{m.CpuTempCelsius.Value:0}°" : "--°";
             TxtCpuTemp.Foreground = m.CpuTempCelsius.HasValue
-                ? GetThresholdBrush(m.CpuTempCelsius.Value, 75, 88)
+                ? GetThresholdBrush(m.CpuTempCelsius.Value, 75, 88, isBar: false)
                 : Foreground;
         }
         if (s.ShowCpuFreq)
         {
-            TxtCpuFreq.Text = m.CpuFreqMhz.HasValue ? $"{m.CpuFreqMhz.Value / 1000.0:0.00}G" : "";
+            TxtCpuFreq.Text = m.CpuFreqMhz.HasValue ? $"{m.CpuFreqMhz.Value / 1000.0:0.0}G" : "--G";
         }
 
-        // 更新 GPU 温度与占用
         if (s.ShowGpuTemp)
         {
-            TxtGpuTemp.Text = m.GpuTempCelsius.HasValue ? $"{m.GpuTempCelsius.Value:0}°C" : "--°C";
+            TxtGpuTemp.Text = m.GpuTempCelsius.HasValue ? $"{m.GpuTempCelsius.Value:0}°" : "--°";
             TxtGpuTemp.Foreground = m.GpuTempCelsius.HasValue
-                ? GetThresholdBrush(m.GpuTempCelsius.Value, 72, 85)
+                ? GetThresholdBrush(m.GpuTempCelsius.Value, 72, 85, isBar: false)
                 : Foreground;
         }
         if (s.ShowGpuUsage)
         {
-            TxtGpuUsage.Text = m.GpuUsagePercent.HasValue ? $"{m.GpuUsagePercent.Value:0}%" : "";
+            TxtGpuUsage.Text = m.GpuUsagePercent.HasValue ? $"{m.GpuUsagePercent.Value:0}%" : "--%";
         }
 
-        // 更新游戏帧率 (FPS)
+        // 4. 游戏帧率（任务栏模式无底框，悬浮窗模式动态玻璃徽章）
         if (s.ShowFps)
         {
+            bool isTaskbar = s.DisplayMode == DisplayMode.Taskbar;
             if (m.Fps.HasValue)
             {
                 TxtFps.Text = $"{m.Fps.Value:0}";
                 if (m.Fps.Value >= 60)
+                {
                     TxtFps.Foreground = (System.Windows.Media.Brush)FindResource("UploadBrush");
+                    PanelFps.Background = isTaskbar ? System.Windows.Media.Brushes.Transparent : (System.Windows.Media.Brush)FindResource("FpsGoodBgBrush");
+                }
                 else if (m.Fps.Value >= 30)
+                {
                     TxtFps.Foreground = (System.Windows.Media.Brush)FindResource("WarnBrush");
+                    PanelFps.Background = isTaskbar ? System.Windows.Media.Brushes.Transparent : (System.Windows.Media.Brush)FindResource("FpsWarnBgBrush");
+                }
                 else
+                {
                     TxtFps.Foreground = (System.Windows.Media.Brush)FindResource("DangerBrush");
+                    PanelFps.Background = isTaskbar ? System.Windows.Media.Brushes.Transparent : (System.Windows.Media.Brush)FindResource("FpsBadBgBrush");
+                }
             }
             else
             {
                 TxtFps.Text = "--";
                 TxtFps.Foreground = Foreground;
+                PanelFps.Background = isTaskbar ? System.Windows.Media.Brushes.Transparent : (System.Windows.Media.Brush)FindResource("FpsIdleBgBrush");
             }
         }
 
@@ -212,40 +319,57 @@ public partial class MonitorWidgetWindow : Window
         var memTotalGb = m.MemoryTotalBytes / (1024.0 * 1024 * 1024);
         var tipLines = new List<string>
         {
-            $"今日流量：↑ {HardwareMonitorService.FormatBytes(today.UploadBytes)}   ↓ {HardwareMonitorService.FormatBytes(today.DownloadBytes)}",
+            $"今日流量：▲ {HardwareMonitorService.FormatBytes(today.UploadBytes)}   ▼ {HardwareMonitorService.FormatBytes(today.DownloadBytes)}",
             $"内存使用：{memUsedGb:0.1} / {memTotalGb:0.1} GB ({m.MemoryUsagePercent:0.0}%)"
         };
         if (!string.IsNullOrWhiteSpace(m.CpuName))
-            tipLines.Add($"CPU：{m.CpuName}");
+            tipLines.Add($"CPU：{m.CpuName}" + (m.CpuFreqMhz.HasValue ? $" ({m.CpuFreqMhz.Value / 1000.0:0.00} GHz)" : ""));
         if (!string.IsNullOrWhiteSpace(m.GpuName))
-            tipLines.Add($"GPU：{m.GpuName}");
+            tipLines.Add($"GPU：{m.GpuName}" + (m.GpuUsagePercent.HasValue ? $" ({m.GpuUsagePercent.Value:0}%)" : ""));
         if (s.ShowFps)
         {
-            var fpsInfo = m.Fps.HasValue ? $"{m.Fps.Value:0} FPS（{m.FpsSource}）" : $"无活动帧（{m.FpsSource}）";
+            var fpsInfo = m.Fps.HasValue ? $"{m.Fps.Value:0} FPS（{m.FpsSource}）" : $"待机（{m.FpsSource}）";
             tipLines.Add($"帧率：{fpsInfo}" + (string.IsNullOrWhiteSpace(m.ForegroundAppName) ? "" : $" [{m.ForegroundAppName}]"));
         }
         tipLines.Add(s.DisplayMode == DisplayMode.Taskbar
-            ? "提示：按住 Alt 拖动可微调任务栏水平位置，右键打开菜单"
-            : "提示：左键拖动位置，双击执行快捷动作，右键打开菜单");
+            ? "按住 Alt 拖动可微调任务栏位置 · 右键打开菜单"
+            : "左键拖动 · 双击执行快捷动作 · 右键打开菜单");
 
         RootBorder.ToolTip = string.Join("\n", tipLines);
     }
 
-    private System.Windows.Media.Brush GetThresholdBrush(double value, double warn, double danger)
+    private static (string Value, string Unit) SplitSpeed(double bytesPerSec)
+    {
+        if (bytesPerSec < 1024) return ($"{bytesPerSec:0}", "B/s");
+        if (bytesPerSec < 1024 * 1024) return ($"{bytesPerSec / 1024.0:0.0}", "KB/s");
+        if (bytesPerSec < 1024.0 * 1024 * 1024) return ($"{bytesPerSec / (1024.0 * 1024.0):0.00}", "MB/s");
+        return ($"{bytesPerSec / (1024.0 * 1024.0 * 1024.0):0.00}", "GB/s");
+    }
+
+    private System.Windows.Media.Brush GetThresholdBrush(double value, double warn, double danger, bool isBar, string defaultResource = "")
     {
         if (value >= danger) return (System.Windows.Media.Brush)FindResource("DangerBrush");
         if (value >= warn) return (System.Windows.Media.Brush)FindResource("WarnBrush");
-        return Foreground;
+        return isBar && !string.IsNullOrEmpty(defaultResource)
+            ? (System.Windows.Media.Brush)FindResource(defaultResource)
+            : Foreground;
     }
 
     private void MaintainPositionAndZOrder()
     {
-        if (_hwnd == IntPtr.Zero) return;
+        if (_hwnd == IntPtr.Zero || _isDraggingFloating || _isMenuOpen) return;
         var s = _app.SettingsService.Current;
 
         if (s.DisplayMode == DisplayMode.Taskbar)
         {
-            bool fullscreen = s.HideOnFullscreen && TaskbarHelper.IsForegroundFullscreen(_hwnd);
+            if (_taskbarInfo != null)
+            {
+                var refreshed = TaskbarHelper.RefreshTaskbarInfo(_taskbarInfo.Hwnd, _taskbarInfo.IsPrimary);
+                if (refreshed != null) _taskbarInfo = refreshed;
+            }
+
+            bool fullscreen = s.HideOnFullscreen && _taskbarInfo != null &&
+                              TaskbarHelper.IsMonitorFullscreen(_hwnd, _taskbarInfo.MonitorRect);
             if (fullscreen)
             {
                 if (Visibility == Visibility.Visible) Visibility = Visibility.Hidden;
@@ -254,9 +378,7 @@ public partial class MonitorWidgetWindow : Window
             if (Visibility != Visibility.Visible) Visibility = Visibility.Visible;
 
             if (!_isDraggingTaskbarOffset)
-            {
                 PositionOnTaskbar();
-            }
             TaskbarHelper.KeepTopMostNoActivate(_hwnd);
         }
         else
@@ -268,21 +390,28 @@ public partial class MonitorWidgetWindow : Window
 
     private void PositionOnTaskbar()
     {
-        if (!TaskbarHelper.TryGetTaskbarBounds(out var taskbarRect, out var trayRect))
-            return;
+        var tb = _taskbarInfo;
+        if (tb == null)
+        {
+            tb = TaskbarHelper.GetAllTaskbars().FirstOrDefault();
+            if (tb == null) return;
+            _taskbarInfo = tb;
+        }
 
+        // 使用本窗口所处屏幕的精确 DPI 转换物理像素到 WPF 逻辑像素
         var dpi = VisualTreeHelper.GetDpi(this);
-        double scaleX = dpi.DpiScaleX > 0 ? dpi.DpiScaleX : 1.0;
-        double scaleY = dpi.DpiScaleY > 0 ? dpi.DpiScaleY : 1.0;
+        double scaleX = dpi.DpiScaleX > 0 ? dpi.DpiScaleX : tb.DpiScaleX;
+        double scaleY = dpi.DpiScaleY > 0 ? dpi.DpiScaleY : tb.DpiScaleY;
 
-        double taskbarTopDip = taskbarRect.Top / scaleY;
-        double taskbarHeightDip = taskbarRect.Height / scaleY;
-        double trayLeftDip = trayRect.Left / scaleX;
+        double taskbarTopDip = tb.TaskbarRect.Top / scaleY;
+        double taskbarHeightDip = tb.TaskbarRect.Height / scaleY;
+        double anchorRightDip = tb.AnchorRightX / scaleX;
 
-        double w = ActualWidth > 0 ? ActualWidth : 240;
+        double w = ActualWidth > 0 ? ActualWidth : 280;
         double h = ActualHeight > 0 ? ActualHeight : 36;
 
-        double left = trayLeftDip - w - _app.SettingsService.Current.TaskbarOffsetX;
+        double offsetX = tb.IsPrimary ? _app.SettingsService.Current.TaskbarOffsetX : 12;
+        double left = anchorRightDip - w - offsetX;
         double top = taskbarTopDip + (taskbarHeightDip - h) / 2.0;
 
         if (Math.Abs(Left - left) > 0.5) Left = left;
@@ -300,10 +429,27 @@ public partial class MonitorWidgetWindow : Window
         }
         else
         {
-            Left = workArea.Right - (ActualWidth > 0 ? ActualWidth : 280) - 24;
-            Top = workArea.Bottom - (ActualHeight > 0 ? ActualHeight : 48) - 24;
+            Left = workArea.Right - (ActualWidth > 0 ? ActualWidth : 340) - 20;
+            Top = workArea.Top + 18;
         }
     }
+
+    /// <summary>
+    /// 手动激活窗口并弹出右键菜单：
+    /// 1. 暂停 TopMost 刷新避免窗口压住菜单导致重叠
+    /// 2. 调用 SetForegroundWindow 确保点击电脑任意位置立即关闭菜单
+    /// </summary>
+    private void OnMouseRightButtonUp(object sender, MouseButtonEventArgs e)
+    {
+        e.Handled = true;
+        _isMenuOpen = true;
+        TaskbarHelper.ActivateForContextMenu(_hwnd);
+        _contextMenu.PlacementTarget = this;
+        _contextMenu.IsOpen = true;
+    }
+
+    private void OnContextMenuOpened(object sender, RoutedEventArgs e) => _isMenuOpen = true;
+    private void OnContextMenuClosed(object sender, RoutedEventArgs e) => _isMenuOpen = false;
 
     private void OnMouseLeftButtonDown(object sender, MouseButtonEventArgs e)
     {
@@ -314,7 +460,15 @@ public partial class MonitorWidgetWindow : Window
         {
             if (s.LockFloatingPosition) return;
 
-            DragMove();
+            _isDraggingFloating = true;
+            try
+            {
+                DragMove();
+            }
+            finally
+            {
+                _isDraggingFloating = false;
+            }
 
             // 边缘自动吸附（16px 阈值）
             var wa = SystemParameters.WorkArea;
@@ -327,9 +481,8 @@ public partial class MonitorWidgetWindow : Window
             s.FloatingTop = Top;
             _app.SettingsService.Save(s);
         }
-        else if ((Keyboard.Modifiers & ModifierKeys.Alt) == ModifierKeys.Alt)
+        else if ((Keyboard.Modifiers & ModifierKeys.Alt) == ModifierKeys.Alt && (_taskbarInfo?.IsPrimary ?? true))
         {
-            // 任务栏模式下按住 Alt 拖动可微调水平偏移量
             _isDraggingTaskbarOffset = true;
             _dragStartScreenX = PointToScreen(e.GetPosition(this)).X;
             _dragStartOffsetX = s.TaskbarOffsetX;
@@ -407,7 +560,7 @@ public partial class MonitorWidgetWindow : Window
     private void OnLockPositionClick(object sender, RoutedEventArgs e)
     {
         var s = _app.SettingsService.Current;
-        s.LockFloatingPosition = MenuLockPos.IsChecked;
+        s.LockFloatingPosition = _menuLockPos.IsChecked;
         _app.SettingsService.Save(s);
     }
 

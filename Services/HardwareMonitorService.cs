@@ -249,6 +249,8 @@ public sealed class HardwareMonitorService : IDisposable
                     double? pkgTemp = null;
                     double? fallbackTemp = null;
                     double maxClock = 0;
+                    double sumClock = 0;
+                    int clockCount = 0;
 
                     foreach (var s in hw.Sensors)
                     {
@@ -269,24 +271,27 @@ public sealed class HardwareMonitorService : IDisposable
                             }
                         }
                         else if (s.SensorType == SensorType.Clock &&
-                                 s.Name.Contains("Core", StringComparison.OrdinalIgnoreCase) &&
-                                 val > maxClock)
+                                 !s.Name.Contains("Bus", StringComparison.OrdinalIgnoreCase) &&
+                                 val > 200 && val < 10000)
                         {
-                            maxClock = val;
+                            sumClock += val;
+                            clockCount++;
+                            if (val > maxClock) maxClock = val;
                         }
                     }
 
                     metrics.CpuTempCelsius = pkgTemp ?? fallbackTemp;
-                    if (maxClock > 100) metrics.CpuFreqMhz = maxClock;
+                    if (clockCount > 0)
+                        metrics.CpuFreqMhz = maxClock;
                 }
                 else if (hw.HardwareType is HardwareType.GpuNvidia or HardwareType.GpuAmd or HardwareType.GpuIntel)
                 {
-                    // 优先选择独立显卡（NVIDIA/AMD 优先于核显）
                     bool isDiscrete = hw.HardwareType is HardwareType.GpuNvidia or HardwareType.GpuAmd;
-                    if (!isDiscrete && metrics.GpuTempCelsius.HasValue) continue;
 
                     double? gpuTemp = null;
-                    double? gpuLoad = null;
+                    double? gpuCoreLoad = null;
+                    double? gpuD3dLoad = null;
+                    double? gpuAnyLoad = null;
                     double? gpuClock = null;
 
                     foreach (var s in hw.Sensors)
@@ -299,10 +304,18 @@ public sealed class HardwareMonitorService : IDisposable
                             if (s.Name.Contains("Core", StringComparison.OrdinalIgnoreCase) || gpuTemp == null)
                                 gpuTemp = val;
                         }
-                        else if (s.SensorType == SensorType.Load &&
-                                 s.Name.Contains("Core", StringComparison.OrdinalIgnoreCase))
+                        else if (s.SensorType == SensorType.Load && val >= 0 && val <= 100)
                         {
-                            gpuLoad = val;
+                            if (s.Name.Equals("GPU Core", StringComparison.OrdinalIgnoreCase))
+                                gpuCoreLoad = val;
+                            else if (s.Name.Contains("D3D 3D", StringComparison.OrdinalIgnoreCase))
+                                gpuD3dLoad = val;
+                            else if (s.Name.Contains("Core", StringComparison.OrdinalIgnoreCase) && gpuCoreLoad == null)
+                                gpuCoreLoad = val;
+                            else if (!s.Name.Contains("Memory", StringComparison.OrdinalIgnoreCase) &&
+                                     !s.Name.Contains("Video", StringComparison.OrdinalIgnoreCase) &&
+                                     (gpuAnyLoad == null || val > gpuAnyLoad))
+                                gpuAnyLoad = val;
                         }
                         else if (s.SensorType == SensorType.Clock &&
                                  s.Name.Contains("Core", StringComparison.OrdinalIgnoreCase))
@@ -311,17 +324,63 @@ public sealed class HardwareMonitorService : IDisposable
                         }
                     }
 
-                    if (gpuTemp.HasValue || gpuLoad.HasValue)
+                    double? gpuLoad = gpuCoreLoad ?? gpuD3dLoad ?? gpuAnyLoad;
+
+                    // 优先选择独显；若已有独显数据则不被核显覆盖
+                    bool hasExisting = metrics.GpuTempCelsius.HasValue || metrics.GpuUsagePercent.HasValue;
+                    bool shouldReplace = !hasExisting || isDiscrete;
+
+                    if (shouldReplace && (gpuTemp.HasValue || gpuLoad.HasValue))
                     {
                         metrics.GpuName = hw.Name;
-                        metrics.GpuTempCelsius = gpuTemp;
-                        metrics.GpuUsagePercent = gpuLoad;
-                        metrics.GpuFreqMhz = gpuClock;
+                        if (gpuTemp.HasValue) metrics.GpuTempCelsius = gpuTemp;
+                        if (gpuLoad.HasValue) metrics.GpuUsagePercent = gpuLoad;
+                        if (gpuClock.HasValue) metrics.GpuFreqMhz = gpuClock;
                     }
                 }
             }
+
+            // CPU 主频兜底：若 LibreHardwareMonitor 未读到频率，通过 Win32 Power API 获取当前频率
+            if (!metrics.CpuFreqMhz.HasValue)
+            {
+                metrics.CpuFreqMhz = SampleCpuFreqFromPowerInfo();
+            }
         }
         catch { }
+    }
+
+    private static double? SampleCpuFreqFromPowerInfo()
+    {
+        try
+        {
+            int count = Environment.ProcessorCount;
+            if (count <= 0) return null;
+            int structSize = Marshal.SizeOf<PROCESSOR_POWER_INFORMATION>();
+            int totalSize = structSize * count;
+            IntPtr buffer = Marshal.AllocHGlobal(totalSize);
+            try
+            {
+                // ProcessorInformation = 11
+                int status = CallNtPowerInformation(11, IntPtr.Zero, 0, buffer, (uint)totalSize);
+                if (status != 0) return null;
+
+                uint maxMhz = 0;
+                for (int i = 0; i < count; i++)
+                {
+                    var info = Marshal.PtrToStructure<PROCESSOR_POWER_INFORMATION>(buffer + i * structSize);
+                    if (info.CurrentMhz > maxMhz) maxMhz = info.CurrentMhz;
+                }
+                return maxMhz > 100 ? maxMhz : null;
+            }
+            finally
+            {
+                Marshal.FreeHGlobal(buffer);
+            }
+        }
+        catch
+        {
+            return null;
+        }
     }
 
     public static string FormatSpeed(double bytesPerSec)
@@ -382,6 +441,22 @@ public sealed class HardwareMonitorService : IDisposable
 
     [DllImport("kernel32.dll", SetLastError = true)]
     private static extern bool GlobalMemoryStatusEx(ref MEMORYSTATUSEX lpBuffer);
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct PROCESSOR_POWER_INFORMATION
+    {
+        public uint Number;
+        public uint MaxMhz;
+        public uint CurrentMhz;
+        public uint MhzLimit;
+        public uint MaxIdleState;
+        public uint CurrentIdleState;
+    }
+
+    [DllImport("powrprof.dll")]
+    private static extern int CallNtPowerInformation(
+        int informationLevel, IntPtr inputBuffer, uint inputBufferLength,
+        IntPtr outputBuffer, uint outputBufferLength);
 
     #endregion
 }

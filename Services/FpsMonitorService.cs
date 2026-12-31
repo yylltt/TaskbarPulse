@@ -65,20 +65,62 @@ public sealed class FpsMonitorService : IDisposable
         // 2. 使用原生 ETW DXGI Present 统计
         if (_etwActive && fgPid != 0)
         {
-            QueryPerformanceCounter(out long now);
-            long windowTicks = _qpcFrequency; // 1 秒滑动窗口
+            QueryPerformanceCounter(out long nowQpc);
+            long nowFileTime = DateTime.UtcNow.ToFileTimeUtc();
 
-            if (_processFrameTimestamps.TryGetValue(fgPid, out var queue))
+            if (_processFrameTimestamps.TryGetValue(fgPid, out var queue) && !queue.IsEmpty)
             {
-                while (queue.TryPeek(out long ts) && (now - ts) > windowTicks)
+                // 保留最近 3.5 秒内的帧（兼容 ETW FlushTimer 1 秒缓冲刷新延迟）
+                while (queue.TryPeek(out long ts))
                 {
-                    queue.TryDequeue(out _);
+                    bool isFt = ts > 1_000_000_000_000_000L;
+                    long freq = isFt ? 10_000_000L : _qpcFrequency;
+                    long now = isFt ? nowFileTime : nowQpc;
+                    long age = now - ts;
+
+                    if (age > freq * 35 / 10 || age < -freq * 2)
+                        queue.TryDequeue(out _);
+                    else
+                        break;
                 }
 
-                int count = queue.Count;
-                if (count >= 2)
+                var snapshot = queue.ToArray();
+                if (snapshot.Length >= 2)
                 {
-                    return (count, "DXGI ETW", appName);
+                    long latestTs = snapshot[^1];
+                    bool isFt = latestTs > 1_000_000_000_000_000L;
+                    long freq = isFt ? 10_000_000L : _qpcFrequency;
+                    long now = isFt ? nowFileTime : nowQpc;
+
+                    // 如果最新一帧距离现在超过 2.5 秒，说明已停止渲染
+                    if ((now - latestTs) <= freq * 25 / 10)
+                    {
+                        // 以最新一帧为右端点取 1 秒滑动窗口，不受 ETW 缓冲刷新延迟影响
+                        long windowStart = latestTs - freq;
+                        int countInWindow = 0;
+                        long firstInWindow = latestTs;
+
+                        for (int i = snapshot.Length - 1; i >= 0; i--)
+                        {
+                            long t = snapshot[i];
+                            if (t < windowStart) break;
+                            firstInWindow = t;
+                            countInWindow++;
+                        }
+
+                        if (countInWindow >= 2)
+                        {
+                            double spanSec = (double)(latestTs - firstInWindow) / freq;
+                            double fps = spanSec >= 0.15
+                                ? (countInWindow - 1) / spanSec
+                                : countInWindow;
+
+                            if (fps >= 1 && fps <= 2000)
+                            {
+                                return (Math.Round(fps, 0), "DXGI ETW", appName);
+                            }
+                        }
+                    }
                 }
             }
 
@@ -214,7 +256,7 @@ public sealed class FpsMonitorService : IDisposable
                     },
                     LogFileMode = 0x00000100, // EVENT_TRACE_REAL_TIME_MODE
                     LoggerNameOffset = (uint)Marshal.SizeOf<EVENT_TRACE_PROPERTIES>(),
-                    BufferSize = 64,
+                    BufferSize = 16,
                     MinimumBuffers = 2,
                     MaximumBuffers = 16,
                     FlushTimer = 1
@@ -246,7 +288,8 @@ public sealed class FpsMonitorService : IDisposable
                 var logFile = new EVENT_TRACE_LOGFILEW
                 {
                     LoggerName = EtwSessionName,
-                    ProcessTraceMode = 0x00000100 | 0x10000000, // REAL_TIME | EVENT_RECORD
+                    // REAL_TIME (0x100) | EVENT_RECORD (0x10000000) | RAW_TIMESTAMP (0x1000，保持 QPC 原始时间戳)
+                    ProcessTraceMode = 0x00000100 | 0x10000000 | 0x00001000,
                     EventRecordCallback = _eventCallback
                 };
 
@@ -295,7 +338,8 @@ public sealed class FpsMonitorService : IDisposable
         if (!_running || eventRecordPtr == IntPtr.Zero) return;
 
         var header = Marshal.PtrToStructure<EVENT_HEADER>(eventRecordPtr);
-        if (header.EventDescriptor.Id == DxgiPresentStartEventId)
+        if (header.ProviderId == DxgiProviderGuid &&
+            header.EventDescriptor.Id == DxgiPresentStartEventId)
         {
             uint pid = header.ProcessId;
             if (pid == 0) return;
@@ -303,8 +347,8 @@ public sealed class FpsMonitorService : IDisposable
             var queue = _processFrameTimestamps.GetOrAdd(pid, _ => new ConcurrentQueue<long>());
             queue.Enqueue(header.TimeStamp);
 
-            // 防止队列无限增长（例如后台长期渲染但未被采样）
-            while (queue.Count > 1000)
+            // 防止后台未采样进程队列无限增长
+            while (queue.Count > 2000)
             {
                 queue.TryDequeue(out _);
             }

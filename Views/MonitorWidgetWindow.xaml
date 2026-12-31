@@ -9,12 +9,19 @@
         ShowInTaskbar="False"
         ResizeMode="NoResize"
         SizeToContent="WidthAndHeight"
+        FontFamily="Segoe UI Variable Text, Segoe UI, Microsoft YaHei UI"
+        UseLayoutRounding="True"
+        SnapsToDevicePixels="True"
+        TextOptions.TextFormattingMode="Display"
+        TextOptions.TextRenderingMode="ClearType"
         MouseLeftButtonDown="OnMouseLeftButtonDown"
+        MouseRightButtonUp="OnMouseRightButtonUp"
         MouseDoubleClick="OnMouseDoubleClick">
 
-    <Window.ContextMenu>
-        <ContextMenu x:Name="MainContextMenu">
-            <MenuItem x:Name="MenuSwitchMode" Header="切换到桌面悬浮窗" Click="OnSwitchModeClick"/>
+    <Window.Resources>
+        <!-- 手动受控右键菜单（激活窗口后弹出，绝不重叠且点外部立即关闭） -->
+        <ContextMenu x:Key="WidgetMenu" Opened="OnContextMenuOpened" Closed="OnContextMenuClosed">
+            <MenuItem x:Name="MenuSwitchMode" Header="切换到任务栏模式" Click="OnSwitchModeClick"/>
             <MenuItem x:Name="MenuLockPos" Header="锁定悬浮窗位置" IsCheckable="True" Click="OnLockPositionClick"/>
             <Separator/>
             <MenuItem Header="立即清理内存" Click="OnCleanMemoryClick"/>
@@ -25,76 +32,137 @@
             <MenuItem x:Name="MenuRestartAdmin" Header="以管理员身份重启（解锁完整测温/FPS）" Click="OnRestartAdminClick"/>
             <MenuItem Header="退出 TaskbarPulse" Click="OnExitClick"/>
         </ContextMenu>
-    </Window.ContextMenu>
+    </Window.Resources>
 
-    <Grid>
-        <!-- 主容器：任务栏模式下透明，悬浮窗模式下显示圆角卡片 -->
+    <Grid x:Name="OuterGrid" Margin="0">
+        <!-- 液态玻璃胶囊主容器（任务栏模式下完全透明无边框） -->
         <Border x:Name="RootBorder"
-                CornerRadius="10"
-                Padding="10,5"
-                BorderThickness="1"
-                BorderBrush="Transparent"
-                Background="Transparent">
-            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                CornerRadius="18"
+                BorderThickness="1.2"
+                ClipToBounds="True">
+            <Grid>
+                <!-- 液态玻璃顶部高光反射层（仅悬浮窗模式显示） -->
+                <Border x:Name="GlassSheenLayer"
+                        CornerRadius="17"
+                        IsHitTestVisible="False">
+                    <Border.Background>
+                        <LinearGradientBrush StartPoint="0.1,0" EndPoint="0.6,1">
+                            <GradientStop Color="#30FFFFFF" Offset="0.0"/>
+                            <GradientStop Color="#0DFFFFFF" Offset="0.38"/>
+                            <GradientStop Color="#00FFFFFF" Offset="0.68"/>
+                            <GradientStop Color="#12FFFFFF" Offset="1.0"/>
+                        </LinearGradientBrush>
+                    </Border.Background>
+                </Border>
 
-                <!-- 1. 网速列（上传 / 下载） -->
-                <StackPanel x:Name="PanelNetwork" Orientation="Vertical" Margin="0,0,10,0" VerticalAlignment="Center">
-                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                        <TextBlock Text="↑" FontSize="11" Foreground="{DynamicResource UploadBrush}" Margin="0,0,3,0" FontWeight="Bold"/>
-                        <TextBlock x:Name="TxtUpload" Text="0 KB/s" FontSize="11.5" FontFamily="Consolas, Segoe UI" MinWidth="66" TextAlignment="Right"/>
+                <!-- 顶部细微液态镜面高光弧线 -->
+                <Border x:Name="GlassTopHighlight"
+                        VerticalAlignment="Top"
+                        Height="1"
+                        Margin="16,0.5,16,0"
+                        IsHitTestVisible="False">
+                    <Border.Background>
+                        <LinearGradientBrush StartPoint="0,0" EndPoint="1,0">
+                            <GradientStop Color="#00FFFFFF" Offset="0.0"/>
+                            <GradientStop Color="#66FFFFFF" Offset="0.35"/>
+                            <GradientStop Color="#44FFFFFF" Offset="0.7"/>
+                            <GradientStop Color="#00FFFFFF" Offset="1.0"/>
+                        </LinearGradientBrush>
+                    </Border.Background>
+                </Border>
+
+                <!-- 监控内容区 -->
+                <StackPanel x:Name="ContentPanel" Orientation="Horizontal" VerticalAlignment="Center" Margin="14,8">
+
+                    <!-- 1. 网速区 -->
+                    <StackPanel x:Name="PanelNetwork" Orientation="Vertical" VerticalAlignment="Center">
+                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                            <TextBlock Text="▲" FontSize="8" Foreground="{DynamicResource UploadBrush}" VerticalAlignment="Center" Margin="0,0,5,0"/>
+                            <TextBlock x:Name="TxtUploadVal" Text="0.0" FontSize="12" FontWeight="SemiBold" Typography.NumeralAlignment="Tabular" MinWidth="36" TextAlignment="Right"/>
+                            <TextBlock x:Name="TxtUploadUnit" Text="KB/s" FontSize="9.5" Opacity="0.6" Margin="3,2,0,0" Width="28"/>
+                        </StackPanel>
+                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="0,2,0,0">
+                            <TextBlock Text="▼" FontSize="8" Foreground="{DynamicResource DownloadBrush}" VerticalAlignment="Center" Margin="0,0,5,0"/>
+                            <TextBlock x:Name="TxtDownloadVal" Text="0.0" FontSize="12" FontWeight="SemiBold" Typography.NumeralAlignment="Tabular" MinWidth="36" TextAlignment="Right"/>
+                            <TextBlock x:Name="TxtDownloadUnit" Text="KB/s" FontSize="9.5" Opacity="0.6" Margin="3,2,0,0" Width="28"/>
+                        </StackPanel>
                     </StackPanel>
-                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="0,1,0,0">
-                        <TextBlock Text="↓" FontSize="11" Foreground="{DynamicResource DownloadBrush}" Margin="0,0,3,0" FontWeight="Bold"/>
-                        <TextBlock x:Name="TxtDownload" Text="0 KB/s" FontSize="11.5" FontFamily="Consolas, Segoe UI" MinWidth="66" TextAlignment="Right"/>
+
+                    <Border x:Name="Div1" Width="1" Height="24" Background="{DynamicResource DividerBrush}" Margin="10,0"/>
+
+                    <!-- 2. CPU / 内存占用区 -->
+                    <StackPanel x:Name="PanelCpuMem" Orientation="Vertical" VerticalAlignment="Center">
+                        <StackPanel x:Name="RowCpuUsage" Orientation="Vertical">
+                            <Grid Width="66">
+                                <TextBlock Text="CPU" FontSize="10" FontWeight="Medium" Opacity="0.64" HorizontalAlignment="Left" VerticalAlignment="Center"/>
+                                <TextBlock x:Name="TxtCpuUsage" Text="0%" FontSize="11.5" FontWeight="SemiBold" Typography.NumeralAlignment="Tabular" HorizontalAlignment="Right" VerticalAlignment="Center"/>
+                            </Grid>
+                            <Border Height="2.5" Width="66" CornerRadius="1.5" Background="{DynamicResource DividerBrush}" Margin="0,1.5,0,0" HorizontalAlignment="Left">
+                                <Border x:Name="BarCpuUsage" Height="2.5" Width="0" CornerRadius="1.5" Background="{DynamicResource AccentBrush}" HorizontalAlignment="Left"/>
+                            </Border>
+                        </StackPanel>
+
+                        <StackPanel x:Name="RowMemUsage" Orientation="Vertical" Margin="0,3,0,0">
+                            <Grid Width="66">
+                                <TextBlock Text="MEM" FontSize="10" FontWeight="Medium" Opacity="0.64" HorizontalAlignment="Left" VerticalAlignment="Center"/>
+                                <TextBlock x:Name="TxtMemUsage" Text="0%" FontSize="11.5" FontWeight="SemiBold" Typography.NumeralAlignment="Tabular" HorizontalAlignment="Right" VerticalAlignment="Center"/>
+                            </Grid>
+                            <Border Height="2.5" Width="66" CornerRadius="1.5" Background="{DynamicResource DividerBrush}" Margin="0,1.5,0,0" HorizontalAlignment="Left">
+                                <Border x:Name="BarMemUsage" Height="2.5" Width="0" CornerRadius="1.5" Background="{DynamicResource UploadBrush}" HorizontalAlignment="Left"/>
+                            </Border>
+                        </StackPanel>
                     </StackPanel>
+
+                    <Border x:Name="Div2" Width="1" Height="24" Background="{DynamicResource DividerBrush}" Margin="10,0"/>
+
+                    <!-- 3. 硬件温度 / 主频 / GPU使用率区 -->
+                    <StackPanel x:Name="PanelTemp" Orientation="Vertical" VerticalAlignment="Center">
+                        <StackPanel x:Name="RowCpuTemp" Orientation="Horizontal" VerticalAlignment="Center">
+                            <Ellipse Width="5" Height="5" Fill="{DynamicResource AccentBrush}" Margin="0,0,5,0" VerticalAlignment="Center"/>
+                            <TextBlock Text="CPU" FontSize="10" Opacity="0.64" Width="24" VerticalAlignment="Center"/>
+                            <TextBlock x:Name="TxtCpuTemp" Text="--°" FontSize="12" FontWeight="SemiBold" Typography.NumeralAlignment="Tabular" MinWidth="28" TextAlignment="Right"/>
+                            <TextBlock x:Name="TxtCpuFreq" Text="--G" FontSize="10.5" Opacity="0.78" Typography.NumeralAlignment="Tabular" MinWidth="34" TextAlignment="Right" Margin="5,1,0,0"/>
+                        </StackPanel>
+                        <StackPanel x:Name="RowGpuTemp" Orientation="Horizontal" VerticalAlignment="Center" Margin="0,3,0,0">
+                            <Ellipse Width="5" Height="5" Fill="{DynamicResource UploadBrush}" Margin="0,0,5,0" VerticalAlignment="Center"/>
+                            <TextBlock Text="GPU" FontSize="10" Opacity="0.64" Width="24" VerticalAlignment="Center"/>
+                            <TextBlock x:Name="TxtGpuTemp" Text="--°" FontSize="12" FontWeight="SemiBold" Typography.NumeralAlignment="Tabular" MinWidth="28" TextAlignment="Right"/>
+                            <TextBlock x:Name="TxtGpuUsage" Text="--%" FontSize="10.5" Opacity="0.78" Typography.NumeralAlignment="Tabular" MinWidth="30" TextAlignment="Right" Margin="5,1,0,0"/>
+                        </StackPanel>
+                    </StackPanel>
+
+                    <Border x:Name="Div3" Width="1" Height="24" Background="{DynamicResource DividerBrush}" Margin="10,0"/>
+
+                    <!-- 4. 游戏帧率区 (任务栏模式无边框，悬浮窗模式玻璃胶囊) -->
+                    <Border x:Name="PanelFps"
+                            CornerRadius="11"
+                            Padding="10,3"
+                            MinWidth="50"
+                            BorderThickness="1"
+                            BorderBrush="Transparent"
+                            Background="Transparent"
+                            VerticalAlignment="Center">
+                        <StackPanel Orientation="Vertical" HorizontalAlignment="Center">
+                            <TextBlock x:Name="TxtFps" Text="--" FontSize="14.5" FontWeight="Bold" Typography.NumeralAlignment="Tabular" HorizontalAlignment="Center" LineHeight="15.5" LineStackingStrategy="BlockLineHeight"/>
+                            <TextBlock Text="FPS" FontSize="8.5" FontWeight="SemiBold" Opacity="0.62" HorizontalAlignment="Center" Margin="0,1,0,0"/>
+                        </StackPanel>
+                    </Border>
+
                 </StackPanel>
-
-                <!-- 2. CPU / 内存占用列 -->
-                <StackPanel x:Name="PanelCpuMem" Orientation="Vertical" Margin="0,0,10,0" VerticalAlignment="Center">
-                    <StackPanel x:Name="RowCpuUsage" Orientation="Horizontal" VerticalAlignment="Center">
-                        <TextBlock Text="CPU" FontSize="11" Opacity="0.72" Width="28"/>
-                        <TextBlock x:Name="TxtCpuUsage" Text="0%" FontSize="11.5" FontFamily="Consolas, Segoe UI" MinWidth="34" TextAlignment="Right"/>
-                    </StackPanel>
-                    <StackPanel x:Name="RowMemUsage" Orientation="Horizontal" VerticalAlignment="Center" Margin="0,1,0,0">
-                        <TextBlock Text="MEM" FontSize="11" Opacity="0.72" Width="28"/>
-                        <TextBlock x:Name="TxtMemUsage" Text="0%" FontSize="11.5" FontFamily="Consolas, Segoe UI" MinWidth="34" TextAlignment="Right"/>
-                    </StackPanel>
-                </StackPanel>
-
-                <!-- 3. 温度 / 频率列（CPU 温度/频率 + GPU 温度/占用） -->
-                <StackPanel x:Name="PanelTemp" Orientation="Vertical" Margin="0,0,10,0" VerticalAlignment="Center">
-                    <StackPanel x:Name="RowCpuTemp" Orientation="Horizontal" VerticalAlignment="Center">
-                        <TextBlock Text="T-C" FontSize="11" Opacity="0.72" Width="26"/>
-                        <TextBlock x:Name="TxtCpuTemp" Text="--°C" FontSize="11.5" FontFamily="Consolas, Segoe UI" MinWidth="38" TextAlignment="Right"/>
-                        <TextBlock x:Name="TxtCpuFreq" Text="" FontSize="11" Opacity="0.8" FontFamily="Consolas, Segoe UI" Margin="5,0,0,0"/>
-                    </StackPanel>
-                    <StackPanel x:Name="RowGpuTemp" Orientation="Horizontal" VerticalAlignment="Center" Margin="0,1,0,0">
-                        <TextBlock Text="GPU" FontSize="11" Opacity="0.72" Width="26"/>
-                        <TextBlock x:Name="TxtGpuTemp" Text="--°C" FontSize="11.5" FontFamily="Consolas, Segoe UI" MinWidth="38" TextAlignment="Right"/>
-                        <TextBlock x:Name="TxtGpuUsage" Text="" FontSize="11" Opacity="0.8" FontFamily="Consolas, Segoe UI" Margin="5,0,0,0"/>
-                    </StackPanel>
-                </StackPanel>
-
-                <!-- 4. 游戏帧率列 (FPS) -->
-                <StackPanel x:Name="PanelFps" Orientation="Vertical" VerticalAlignment="Center" HorizontalAlignment="Center" MinWidth="44">
-                    <TextBlock Text="FPS" FontSize="9.5" Opacity="0.7" HorizontalAlignment="Center"/>
-                    <TextBlock x:Name="TxtFps" Text="--" FontSize="13.5" FontWeight="SemiBold" FontFamily="Consolas, Segoe UI" HorizontalAlignment="Center"/>
-                </StackPanel>
-
-            </StackPanel>
+            </Grid>
         </Border>
 
-        <!-- 轻提示覆层（如清理内存后短暂显示） -->
+        <!-- 轻提示覆层 -->
         <Border x:Name="ToastBorder"
                 Visibility="Collapsed"
-                CornerRadius="8"
-                Padding="10,4"
-                Background="#E6101010"
+                CornerRadius="10"
+                Padding="12,5"
+                Background="#EB141418"
                 BorderBrush="#40FFFFFF"
                 BorderThickness="1"
                 HorizontalAlignment="Center"
                 VerticalAlignment="Center">
-            <TextBlock x:Name="TxtToast" Foreground="White" FontSize="11.5" FontWeight="SemiBold"/>
+            <TextBlock x:Name="TxtToast" Foreground="#F5F5F7" FontSize="11.5" FontWeight="SemiBold"/>
         </Border>
     </Grid>
 </Window>

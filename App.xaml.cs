@@ -1,6 +1,8 @@
 using System.Drawing;
 using System.Threading;
 using System.Windows;
+using System.Windows.Threading;
+using Microsoft.Win32;
 using TaskbarPulse.Models;
 using TaskbarPulse.Services;
 using TaskbarPulse.Views;
@@ -12,13 +14,18 @@ public partial class App : System.Windows.Application
 {
     private Mutex? _singleInstanceMutex;
     private Forms.NotifyIcon? _trayIcon;
+    private DispatcherTimer? _centralSampleTimer;
+    private int _isSampling;
 
     public SettingsService SettingsService { get; private set; } = null!;
     public ThemeService ThemeService { get; private set; } = null!;
     public HardwareMonitorService HardwareService { get; private set; } = null!;
     public TrafficHistoryService TrafficHistoryService { get; private set; } = null!;
 
-    private MonitorWidgetWindow? _monitorWindow;
+    public event Action<AppSettings, SystemMetrics>? MetricsUpdated;
+
+    private readonly List<MonitorWidgetWindow> _widgetWindows = new();
+    private DisplayMode? _activeWindowMode;
     private SettingsWindow? _settingsWindow;
     private TrafficHistoryWindow? _historyWindow;
 
@@ -44,12 +51,112 @@ public partial class App : System.Windows.Application
         HardwareService = new HardwareMonitorService();
 
         ThemeService.ApplyPreference(SettingsService.Current.Theme);
-        SettingsService.SettingsChanged += s => ThemeService.ApplyPreference(s.Theme);
+        SettingsService.SettingsChanged += OnSettingsChanged;
+        SystemEvents.DisplaySettingsChanged += OnDisplaySettingsChanged;
 
         InitTrayIcon();
+        RebuildMonitorWindows(SettingsService.Current.DisplayMode);
+        StartCentralSampler();
+    }
 
-        _monitorWindow = new MonitorWidgetWindow(this);
-        _monitorWindow.Show();
+    private void StartCentralSampler()
+    {
+        _centralSampleTimer = new DispatcherTimer
+        {
+            Interval = TimeSpan.FromMilliseconds(Math.Clamp(SettingsService.Current.RefreshIntervalMs, 500, 10000))
+        };
+        _centralSampleTimer.Tick += (_, _) => TriggerSampleOnce();
+        _centralSampleTimer.Start();
+        TriggerSampleOnce();
+    }
+
+    private void TriggerSampleOnce()
+    {
+        if (Interlocked.CompareExchange(ref _isSampling, 1, 0) != 0) return;
+
+        var settings = SettingsService.Current;
+        Task.Run(() =>
+        {
+            try
+            {
+                var metrics = HardwareService.Sample(settings);
+                TrafficHistoryService.AddTraffic(metrics.DeltaUploadBytes, metrics.DeltaDownloadBytes);
+                Dispatcher.BeginInvoke(() => MetricsUpdated?.Invoke(settings, metrics), DispatcherPriority.Background);
+            }
+            catch { }
+            finally
+            {
+                Interlocked.Exchange(ref _isSampling, 0);
+            }
+        });
+    }
+
+    private void OnSettingsChanged(AppSettings s)
+    {
+        ThemeService.ApplyPreference(s.Theme);
+        if (_centralSampleTimer != null)
+        {
+            _centralSampleTimer.Interval = TimeSpan.FromMilliseconds(Math.Clamp(s.RefreshIntervalMs, 500, 10000));
+        }
+
+        if (_activeWindowMode != s.DisplayMode)
+        {
+            RebuildMonitorWindows(s.DisplayMode);
+        }
+    }
+
+    private void OnDisplaySettingsChanged(object? sender, EventArgs e)
+    {
+        Dispatcher.BeginInvoke(() =>
+        {
+            if (SettingsService.Current.DisplayMode == DisplayMode.Taskbar)
+            {
+                RebuildMonitorWindows(DisplayMode.Taskbar);
+            }
+        });
+    }
+
+    /// <summary>
+    /// 按当前模式重建监控窗口：
+    /// - 任务栏模式：为每个显示器的任务栏各创建一个无框窗口（双屏/多屏同时显示）
+    /// - 悬浮窗模式：仅显示 1 个液态玻璃悬浮窗
+    /// </summary>
+    private void RebuildMonitorWindows(DisplayMode mode)
+    {
+        foreach (var w in _widgetWindows)
+        {
+            w.CleanupAndClose();
+        }
+        _widgetWindows.Clear();
+        _activeWindowMode = mode;
+
+        if (mode == DisplayMode.Taskbar)
+        {
+            var taskbars = TaskbarHelper.GetAllTaskbars();
+            if (taskbars.Count == 0)
+            {
+                var fallback = new MonitorWidgetWindow(this, null);
+                _widgetWindows.Add(fallback);
+                fallback.Show();
+            }
+            else
+            {
+                foreach (var tb in taskbars)
+                {
+                    var win = new MonitorWidgetWindow(this, tb);
+                    _widgetWindows.Add(win);
+                    win.Show();
+                }
+            }
+        }
+        else
+        {
+            var floating = new MonitorWidgetWindow(this, null);
+            _widgetWindows.Add(floating);
+            floating.Show();
+        }
+
+        TriggerSampleOnce();
     }
 
     private void InitTrayIcon()
@@ -155,7 +262,7 @@ public partial class App : System.Windows.Application
             {
                 var releasedText = HardwareMonitorService.FormatBytes(result.ReleasedBytes);
                 var msg = $"已释放 {releasedText}（内存 {result.BeforePercent:0}% → {result.AfterPercent:0}%）";
-                _monitorWindow?.ShowToast(msg);
+                foreach (var w in _widgetWindows) w.ShowToast(msg);
                 _trayIcon?.ShowBalloonTip(2000, "内存清理完成", msg, Forms.ToolTipIcon.Info);
             });
         });
@@ -163,6 +270,12 @@ public partial class App : System.Windows.Application
 
     public void ExitApplication()
     {
+        SystemEvents.DisplaySettingsChanged -= OnDisplaySettingsChanged;
+        _centralSampleTimer?.Stop();
+
+        foreach (var w in _widgetWindows) w.CleanupAndClose();
+        _widgetWindows.Clear();
+
         TrafficHistoryService.Flush();
         HardwareService.Dispose();
         ThemeService.Dispose();

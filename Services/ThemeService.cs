@@ -90,33 +90,49 @@ public class ThemeService
 
         if (isDark)
         {
-            res["AppBackgroundBrush"] = new SolidColorBrush(MediaColor.FromRgb(0x20, 0x20, 0x20));
-            res["CardBackgroundBrush"] = new SolidColorBrush(MediaColor.FromRgb(0x2B, 0x2B, 0x2B));
-            res["CardHoverBrush"] = new SolidColorBrush(MediaColor.FromRgb(0x34, 0x34, 0x34));
-            res["BorderSubtleBrush"] = new SolidColorBrush(MediaColor.FromArgb(0x28, 0xFF, 0xFF, 0xFF));
-            res["TextPrimaryBrush"] = new SolidColorBrush(MediaColor.FromRgb(0xF3, 0xF3, 0xF3));
-            res["TextSecondaryBrush"] = new SolidColorBrush(MediaColor.FromRgb(0xA6, 0xA6, 0xA6));
+            res["AppBackgroundBrush"] = new SolidColorBrush(MediaColor.FromRgb(0x1C, 0x1C, 0x1E));
+            res["CardBackgroundBrush"] = new SolidColorBrush(MediaColor.FromRgb(0x26, 0x26, 0x29));
+            res["CardHoverBrush"] = new SolidColorBrush(MediaColor.FromRgb(0x32, 0x32, 0x36));
+            res["ControlBgBrush"] = new SolidColorBrush(MediaColor.FromRgb(0x2E, 0x2E, 0x32));
+            res["ControlHoverBrush"] = new SolidColorBrush(MediaColor.FromRgb(0x3A, 0x3A, 0x40));
+            res["BorderSubtleBrush"] = new SolidColorBrush(MediaColor.FromArgb(0x24, 0xFF, 0xFF, 0xFF));
+            res["DividerBrush"] = new SolidColorBrush(MediaColor.FromArgb(0x1E, 0xFF, 0xFF, 0xFF));
+            res["TextPrimaryBrush"] = new SolidColorBrush(MediaColor.FromRgb(0xF5, 0xF5, 0xF7));
+            res["TextSecondaryBrush"] = new SolidColorBrush(MediaColor.FromRgb(0x9A, 0x9A, 0xA2));
             res["AccentBrush"] = new SolidColorBrush(MediaColor.FromRgb(0x60, 0xCD, 0xFF));
-            res["UploadBrush"] = new SolidColorBrush(MediaColor.FromRgb(0x6C, 0xCB, 0x5F));
-            res["DownloadBrush"] = new SolidColorBrush(MediaColor.FromRgb(0x60, 0xCD, 0xFF));
-            res["WarnBrush"] = new SolidColorBrush(MediaColor.FromRgb(0xFC, 0xE1, 0x00));
-            res["DangerBrush"] = new SolidColorBrush(MediaColor.FromRgb(0xFF, 0x6B, 0x6B));
-            res["FloatingBgBrush"] = new SolidColorBrush(MediaColor.FromArgb(0xDF, 0x1E, 0x1E, 0x20));
+            res["UploadBrush"] = new SolidColorBrush(MediaColor.FromRgb(0x4A, 0xDE, 0x80));
+            res["DownloadBrush"] = new SolidColorBrush(MediaColor.FromRgb(0x38, 0xBD, 0xF8));
+            res["WarnBrush"] = new SolidColorBrush(MediaColor.FromRgb(0xFB, 0xBF, 0x24));
+            res["DangerBrush"] = new SolidColorBrush(MediaColor.FromRgb(0xF8, 0x71, 0x71));
+            res["FloatingBgBrush"] = new SolidColorBrush(MediaColor.FromArgb(0xE6, 0x18, 0x18, 0x1C));
+            res["FloatingBorderBrush"] = new SolidColorBrush(MediaColor.FromArgb(0x30, 0xFF, 0xFF, 0xFF));
+            res["FpsGoodBgBrush"] = new SolidColorBrush(MediaColor.FromArgb(0x24, 0x4A, 0xDE, 0x80));
+            res["FpsWarnBgBrush"] = new SolidColorBrush(MediaColor.FromArgb(0x24, 0xFB, 0xBF, 0x24));
+            res["FpsBadBgBrush"] = new SolidColorBrush(MediaColor.FromArgb(0x26, 0xF8, 0x71, 0x71));
+            res["FpsIdleBgBrush"] = new SolidColorBrush(MediaColor.FromArgb(0x14, 0xFF, 0xFF, 0xFF));
         }
         else
         {
-            res["AppBackgroundBrush"] = new SolidColorBrush(MediaColor.FromRgb(0xF3, 0xF3, 0xF3));
+            res["AppBackgroundBrush"] = new SolidColorBrush(MediaColor.FromRgb(0xF4, 0xF5, 0xF7));
             res["CardBackgroundBrush"] = new SolidColorBrush(MediaColor.FromRgb(0xFF, 0xFF, 0xFF));
-            res["CardHoverBrush"] = new SolidColorBrush(MediaColor.FromRgb(0xF7, 0xF7, 0xF7));
-            res["BorderSubtleBrush"] = new SolidColorBrush(MediaColor.FromArgb(0x1E, 0x00, 0x00, 0x00));
-            res["TextPrimaryBrush"] = new SolidColorBrush(MediaColor.FromRgb(0x1A, 0x1A, 0x1A));
-            res["TextSecondaryBrush"] = new SolidColorBrush(MediaColor.FromRgb(0x5E, 0x5E, 0x5E));
+            res["CardHoverBrush"] = new SolidColorBrush(MediaColor.FromRgb(0xF2, 0xF3, 0xF6));
+            res["ControlBgBrush"] = new SolidColorBrush(MediaColor.FromRgb(0xF7, 0xF8, 0xFA));
+            res["ControlHoverBrush"] = new SolidColorBrush(MediaColor.FromRgb(0xEC, 0xEE, 0xF2));
+            res["BorderSubtleBrush"] = new SolidColorBrush(MediaColor.FromArgb(0x1C, 0x00, 0x00, 0x00));
+            res["DividerBrush"] = new SolidColorBrush(MediaColor.FromArgb(0x18, 0x00, 0x00, 0x00));
+            res["TextPrimaryBrush"] = new SolidColorBrush(MediaColor.FromRgb(0x18, 0x18, 0x1B));
+            res["TextSecondaryBrush"] = new SolidColorBrush(MediaColor.FromRgb(0x63, 0x66, 0x6F));
             res["AccentBrush"] = new SolidColorBrush(MediaColor.FromRgb(0x00, 0x67, 0xC0));
-            res["UploadBrush"] = new SolidColorBrush(MediaColor.FromRgb(0x0F, 0x7B, 0x0F));
-            res["DownloadBrush"] = new SolidColorBrush(MediaColor.FromRgb(0x00, 0x67, 0xC0));
-            res["WarnBrush"] = new SolidColorBrush(MediaColor.FromRgb(0xC1, 0x6A, 0x00));
-            res["DangerBrush"] = new SolidColorBrush(MediaColor.FromRgb(0xC4, 0x2B, 0x1C));
-            res["FloatingBgBrush"] = new SolidColorBrush(MediaColor.FromArgb(0xEB, 0xFA, 0xFA, 0xFC));
+            res["UploadBrush"] = new SolidColorBrush(MediaColor.FromRgb(0x15, 0x80, 0x3D));
+            res["DownloadBrush"] = new SolidColorBrush(MediaColor.FromRgb(0x02, 0x84, 0xC7));
+            res["WarnBrush"] = new SolidColorBrush(MediaColor.FromRgb(0xB4, 0x53, 0x09));
+            res["DangerBrush"] = new SolidColorBrush(MediaColor.FromRgb(0xDC, 0x26, 0x26));
+            res["FloatingBgBrush"] = new SolidColorBrush(MediaColor.FromArgb(0xEE, 0xFA, 0xFA, 0xFC));
+            res["FloatingBorderBrush"] = new SolidColorBrush(MediaColor.FromArgb(0x22, 0x00, 0x00, 0x00));
+            res["FpsGoodBgBrush"] = new SolidColorBrush(MediaColor.FromArgb(0x1E, 0x15, 0x80, 0x3D));
+            res["FpsWarnBgBrush"] = new SolidColorBrush(MediaColor.FromArgb(0x1E, 0xB4, 0x53, 0x09));
+            res["FpsBadBgBrush"] = new SolidColorBrush(MediaColor.FromArgb(0x1E, 0xDC, 0x26, 0x26));
+            res["FpsIdleBgBrush"] = new SolidColorBrush(MediaColor.FromArgb(0x0E, 0x00, 0x00, 0x00));
         }
     }
 
