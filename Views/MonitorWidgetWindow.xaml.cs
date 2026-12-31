@@ -28,7 +28,7 @@ public partial class MonitorWidgetWindow : Window
     private bool _isDraggingTaskbarOffset;
     private bool _isDraggingFloating;
     private bool _isMenuOpen;
-    private double _dragStartScreenX;
+    private int _dragStartCursorX;
     private int _dragStartOffsetX;
 
     public MonitorWidgetWindow(App app, TaskbarInfo? taskbarInfo)
@@ -42,7 +42,7 @@ public partial class MonitorWidgetWindow : Window
         _menuLockPos = FindMenuItemByName(_contextMenu, "MenuLockPos");
         _menuRestartAdmin = FindMenuItemByName(_contextMenu, "MenuRestartAdmin");
 
-        _positionTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(450) };
+        _positionTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(350) };
         _positionTimer.Tick += (_, _) => MaintainPositionAndZOrder();
 
         _toastTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(2.5) };
@@ -92,6 +92,12 @@ public partial class MonitorWidgetWindow : Window
         TaskbarHelper.ConfigureAsOverlayToolWindow(_hwnd);
 
         _menuRestartAdmin.Visibility = StartupService.IsAdministrator() ? Visibility.Collapsed : Visibility.Visible;
+
+        if (_app.SettingsService.Current.DisplayMode == DisplayMode.Taskbar && _taskbarInfo != null)
+        {
+            // 设置任务栏为 Owner（非 WS_CHILD），既彻底零闪烁又保证位于任务栏之上
+            TaskbarHelper.SetTaskbarAsOwner(_hwnd, _taskbarInfo.Hwnd);
+        }
 
         ApplySettings(_app.SettingsService.Current);
         _positionTimer.Start();
@@ -398,7 +404,10 @@ public partial class MonitorWidgetWindow : Window
             _taskbarInfo = tb;
         }
 
-        // 使用本窗口所处屏幕的精确 DPI 转换物理像素到 WPF 逻辑像素
+        double offsetX = tb.IsPrimary
+            ? _app.SettingsService.Current.TaskbarOffsetX
+            : _app.SettingsService.Current.SecondaryTaskbarOffsetX;
+
         var dpi = VisualTreeHelper.GetDpi(this);
         double scaleX = dpi.DpiScaleX > 0 ? dpi.DpiScaleX : tb.DpiScaleX;
         double scaleY = dpi.DpiScaleY > 0 ? dpi.DpiScaleY : tb.DpiScaleY;
@@ -410,9 +419,6 @@ public partial class MonitorWidgetWindow : Window
         double w = ActualWidth > 0 ? ActualWidth : 280;
         double h = ActualHeight > 0 ? ActualHeight : 36;
 
-        double offsetX = tb.IsPrimary
-            ? _app.SettingsService.Current.TaskbarOffsetX
-            : _app.SettingsService.Current.SecondaryTaskbarOffsetX;
         double left = anchorRightDip - w - offsetX;
         double top = taskbarTopDip + (taskbarHeightDip - h) / 2.0;
 
@@ -486,7 +492,7 @@ public partial class MonitorWidgetWindow : Window
         else if ((Keyboard.Modifiers & ModifierKeys.Alt) == ModifierKeys.Alt)
         {
             _isDraggingTaskbarOffset = true;
-            _dragStartScreenX = PointToScreen(e.GetPosition(this)).X;
+            _dragStartCursorX = TaskbarHelper.GetCursorScreenX();
             _dragStartOffsetX = (_taskbarInfo?.IsPrimary ?? true)
                 ? s.TaskbarOffsetX
                 : s.SecondaryTaskbarOffsetX;
@@ -499,9 +505,10 @@ public partial class MonitorWidgetWindow : Window
     private void OnTaskbarDragMove(object sender, System.Windows.Input.MouseEventArgs e)
     {
         if (!_isDraggingTaskbarOffset) return;
-        double currentX = PointToScreen(e.GetPosition(this)).X;
-        var dpi = VisualTreeHelper.GetDpi(this);
-        double dxDip = (currentX - _dragStartScreenX) / (dpi.DpiScaleX > 0 ? dpi.DpiScaleX : 1.0);
+        int currentX = TaskbarHelper.GetCursorScreenX();
+        double scaleX = _taskbarInfo?.DpiScaleX ?? 1.0;
+        if (scaleX <= 0) scaleX = 1.0;
+        double dxDip = (currentX - _dragStartCursorX) / scaleX;
 
         var s = _app.SettingsService.Current;
         int newOffset = Math.Clamp(_dragStartOffsetX - (int)Math.Round(dxDip), -200, 2000);

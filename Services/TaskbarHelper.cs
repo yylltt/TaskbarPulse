@@ -18,10 +18,11 @@ public sealed class TaskbarInfo
 }
 
 /// <summary>
-/// Win32 多显示器任务栏枚举、定位、全屏检测与右键菜单激活辅助类
+/// Win32 多显示器任务栏枚举、Owner 绑定、全屏检测与右键菜单激活辅助类
 /// </summary>
 public static class TaskbarHelper
 {
+    private const int GWLP_HWNDPARENT = -8;
     private const int GWL_EXSTYLE = -20;
     private const int WS_EX_TOOLWINDOW = 0x00000080;
     private const int WS_EX_NOACTIVATE = 0x08000000;
@@ -32,6 +33,33 @@ public static class TaskbarHelper
     private const uint SWP_NOACTIVATE = 0x0010;
     private const uint SWP_SHOWWINDOW = 0x0040;
     private const uint MONITOR_DEFAULTTONEAREST = 2;
+
+    private static readonly HashSet<string> ShellOverlayClasses = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "WorkerW",
+        "Progman",
+        "Shell_TrayWnd",
+        "Shell_SecondaryTrayWnd",
+        "Windows.UI.Core.CoreWindow",
+        "XamlExplorerHostIslandWindow",
+        "TopLevelWindowForOverflowXamlIsland",
+        "NotifyIconOverflowWindow",
+        "Shell_InputSwitchTopLevelWindow",
+        "MultitaskingViewFrame",
+        "ForegroundStaging"
+    };
+
+    private static readonly HashSet<string> ShellOverlayProcesses = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "explorer",
+        "StartMenuExperienceHost",
+        "SearchHost",
+        "SearchApp",
+        "ShellExperienceHost",
+        "TextInputHost",
+        "LockApp",
+        "Widgets"
+    };
 
     [StructLayout(LayoutKind.Sequential)]
     public struct RECT
@@ -60,8 +88,21 @@ public static class TaskbarHelper
     }
 
     /// <summary>
-    /// 弹出右键菜单前激活窗口，确保点击屏幕任意位置可以正常关闭菜单
+    /// 将任务栏设为本顶级窗口的 Owner（非 WS_CHILD）：
+    /// 1. 保持独立 DWM 合成表面，在 Win11 24H2 XAML 任务栏上 100% 零闪烁；
+    /// 2. Owned Window 天然位于 Owner（任务栏）Z-Order 之上。
     /// </summary>
+    public static void SetTaskbarAsOwner(IntPtr windowHwnd, IntPtr taskbarHwnd)
+    {
+        if (windowHwnd == IntPtr.Zero || taskbarHwnd == IntPtr.Zero) return;
+        _ = SetWindowLongPtr(windowHwnd, GWLP_HWNDPARENT, taskbarHwnd);
+    }
+
+    public static int GetCursorScreenX()
+    {
+        return GetCursorPos(out POINT pt) ? pt.X : 0;
+    }
+
     public static void ActivateForContextMenu(IntPtr hwnd)
     {
         if (hwnd == IntPtr.Zero) return;
@@ -75,7 +116,6 @@ public static class TaskbarHelper
     {
         var list = new List<TaskbarInfo>();
 
-        // 1. 主屏任务栏
         IntPtr primaryHwnd = FindWindow("Shell_TrayWnd", null);
         if (primaryHwnd != IntPtr.Zero && IsWindowVisible(primaryHwnd))
         {
@@ -83,7 +123,6 @@ public static class TaskbarHelper
             if (info != null) list.Add(info);
         }
 
-        // 2. 所有副屏任务栏
         _ = EnumWindows((hwnd, _) =>
         {
             if (hwnd == primaryHwnd || !IsWindowVisible(hwnd)) return true;
@@ -112,7 +151,6 @@ public static class TaskbarHelper
         if (!GetWindowRect(taskbarHwnd, out RECT tbRect)) return null;
         if (tbRect.Width <= 0 || tbRect.Height <= 0) return null;
 
-        // 获取所在显示器矩形和 DPI
         IntPtr hMon = MonitorFromWindow(taskbarHwnd, MONITOR_DEFAULTTONEAREST);
         RECT monRect = tbRect;
         if (hMon != IntPtr.Zero)
@@ -129,7 +167,6 @@ public static class TaskbarHelper
             if (dpiY >= 96) scaleY = dpiY / 96.0;
         }
 
-        // 计算右侧锚点 X（主屏在 TrayNotifyWnd 左侧，副屏在 ClockButton 或右侧时钟区左侧）
         int anchorRightX;
         if (isPrimary)
         {
@@ -161,7 +198,7 @@ public static class TaskbarHelper
     }
 
     /// <summary>
-    /// 检测指定显示器上是否有全屏应用（主屏全屏不影响副屏任务栏显示）
+    /// 检测指定显示器上是否有全屏应用（排除开始菜单/搜索/通知中心等系统覆层，且主屏全屏不影响副屏）
     /// </summary>
     public static bool IsMonitorFullscreen(IntPtr selfHwnd, RECT monitorRect)
     {
@@ -172,11 +209,23 @@ public static class TaskbarHelper
         IntPtr shell = GetShellWindow();
         if (fg == desktop || fg == shell) return false;
 
-        var sb = new System.Text.StringBuilder(64);
+        var sb = new System.Text.StringBuilder(128);
         _ = GetClassName(fg, sb, sb.Capacity);
         var cls = sb.ToString();
-        if (cls is "WorkerW" or "Progman" or "Shell_TrayWnd" or "Shell_SecondaryTrayWnd")
+        if (ShellOverlayClasses.Contains(cls))
             return false;
+
+        _ = GetWindowThreadProcessId(fg, out uint fgPid);
+        if (fgPid != 0)
+        {
+            try
+            {
+                using var proc = System.Diagnostics.Process.GetProcessById((int)fgPid);
+                if (ShellOverlayProcesses.Contains(proc.ProcessName))
+                    return false;
+            }
+            catch { }
+        }
 
         if (!GetWindowRect(fg, out RECT fgRect)) return false;
 
@@ -195,6 +244,13 @@ public static class TaskbarHelper
         public RECT rcMonitor;
         public RECT rcWork;
         public uint dwFlags;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct POINT
+    {
+        public int X;
+        public int Y;
     }
 
     [DllImport("user32.dll")]
@@ -231,6 +287,9 @@ public static class TaskbarHelper
     private static extern IntPtr GetForegroundWindow();
 
     [DllImport("user32.dll")]
+    private static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint lpdwProcessId);
+
+    [DllImport("user32.dll")]
     private static extern IntPtr GetDesktopWindow();
 
     [DllImport("user32.dll")]
@@ -244,6 +303,12 @@ public static class TaskbarHelper
 
     [DllImport("user32.dll", SetLastError = true)]
     private static extern int SetWindowLong(IntPtr hWnd, int nIndex, int dwNewLong);
+
+    [DllImport("user32.dll", EntryPoint = "SetWindowLongPtrW", SetLastError = true)]
+    private static extern IntPtr SetWindowLongPtr(IntPtr hWnd, int nIndex, IntPtr dwNewLong);
+
+    [DllImport("user32.dll", SetLastError = true)]
+    private static extern bool GetCursorPos(out POINT lpPoint);
 
     [DllImport("user32.dll", SetLastError = true)]
     private static extern bool SetWindowPos(IntPtr hWnd, IntPtr hWndInsertAfter, int X, int Y, int cx, int cy, uint uFlags);
